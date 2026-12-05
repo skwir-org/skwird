@@ -2260,6 +2260,14 @@ ADR-053, 074, 075):
     that is empty or relative names none. A client may name the folders
     itself (`Find::runtime`, `Find::state`), and an engine it starts is
     given them, so it serves where it is looked for.
+  - **An engine started is given the client's environment, but what
+    the client leaves out** (`Find::leave_out`, none by default; asked
+    by skwir's session on 2026-12-05, for skwir 0.9.1). A client that
+    sets a variable for itself alone names it: skwir its GPU driver
+    filter (`VK_LOADER_DRIVERS_DISABLE`, its ADR-002), which the engine,
+    outliving it, has no business with. What the client names for the
+    engine (its folders; on Windows, its pipe and its log) is given all
+    the same.
 
 **As built** (phase 1, step 5):
 - The messages are `skwird-protocol`'s types, and

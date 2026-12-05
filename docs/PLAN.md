@@ -683,6 +683,16 @@ its ADR-050). Its sessions build them, in its repository:
   kinds alone, never sizes or times yet: in its searches, a link's size
   and times are its target's. When skwir designs that, it may ask
   whether skwird could hold or answer a link's target's attributes.
+
+  Asked by skwir's session on 2026-12-05, for skwir 0.9.1, and done the
+  same day, in the client alone: an engine a client starts is not given
+  what the client leaves out of its environment (`Find::leave_out`;
+  DESIGN, Protocol, "What `skwird-client` owes a client"). skwir sets
+  its GPU driver filter for itself alone, and the engine inherited it.
+  Tested on Linux with a program of the test's own, the client the test
+  run again with the variables set; Windows' environment block is made
+  from the same list by a function tested on every system, under Wine
+  among them, not by starting a program.
 - **D. The harvest's enumeration and journal** (skwir's ADR-089):
   `changes` from step 4, live from phase 2. A `changes` that a check
   found holds no write made in place: such a write changes no folder's
