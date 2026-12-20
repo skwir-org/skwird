@@ -28,6 +28,7 @@ version=$(workspace_field version)
 edition=$(workspace_field edition)
 rust_version=$(workspace_field rust-version)
 license=$(workspace_field license)
+repository=$(workspace_field repository)
 
 copy() {
   local crate=$1 name=$2
@@ -42,6 +43,9 @@ copy() {
     cp -R "$from/transcripts" "$out/transcripts"
   fi
   cp "$here/LICENSE-MIT" "$here/LICENSE-APACHE" "$out/"
+  if [ -f "$from/README.md" ]; then
+    cp "$from/README.md" "$out/README.md"
+  fi
   {
     echo "[package]"
     # The crate's own fields, the workspace's written out.
@@ -49,7 +53,8 @@ copy() {
       sed "s/^version.workspace = true/version = $version/;
            s/^edition.workspace = true/edition = $edition/;
            s/^rust-version.workspace = true/rust-version = $rust_version/;
-           s/^license.workspace = true/license = $license/"
+           s/^license.workspace = true/license = $license/;
+           s|^repository.workspace = true|repository = $repository|"
     echo
     echo "[dependencies]"
     sed -n '/^\[dependencies\]/,/^\[/p' "$from/Cargo.toml" | sed '1d;/^\[/d;/^$/d;/^#/d' |

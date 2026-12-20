@@ -2988,6 +2988,21 @@ nearly all of them were hidden. A search no name matches takes about 30 ms.
 **Left:** one and two letters: a launcher had better ask from the third, or the
 scan be made to pass over a folder left out with all below it at once.
 
+## 0.4.0: the crates on crates.io (2026-12-20)
+
+Asked for Mandara's launcher, which would take skwird's client as a
+dependency rather than a copy. The user's decisions of 2026-12-20:
+**0.4.0**, with the names fix and the best answers above; and
+`skwird-protocol` and `skwird-client` **on crates.io** (DESIGN,
+Protocol, "The crates clients take"), published by the user.
+
+**Done:** both crates publishable (their manifests' repository, readme,
+keywords and categories, a README and the licences' files each), the
+client's requirement on the protocol at 0.4.0, and both packaged and
+built as crates.io would (`cargo publish --dry-run`). skwir's copies
+(`tools/vendor-client`) are left as they are: skwir may take the crates
+when it chooses (its ADR-050, point 7).
+
 ## Later
 
 - Packages, beside skwir's: skwir.org's apt and dnf repositories, the

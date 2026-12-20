@@ -17,8 +17,8 @@ LICENSE-MIT or LICENSE-APACHE, beside this file.
   regex-automata 0.4.19: MIT OR Apache-2.0
   regex-syntax 0.8.12: MIT OR Apache-2.0
   rustix 1.1.5: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
-  serde 1.0.229: MIT OR Apache-2.0
-  serde_core 1.0.229: MIT OR Apache-2.0
+  serde 1.0.230: MIT OR Apache-2.0
+  serde_core 1.0.230: MIT OR Apache-2.0
   serde_json 1.0.154: MIT OR Apache-2.0
   tinyvec 1.13.3: Zlib OR Apache-2.0 OR MIT
   unicode-normalization 0.1.26: (MIT OR Apache-2.0) AND Unicode-3.0
@@ -998,25 +998,25 @@ rustix 1.1.5: LICENSE-MIT
 The same text as itoa 1.0.19's LICENSE-MIT.
 
 ========================================================================
-serde 1.0.229: LICENSE-APACHE
+serde 1.0.230: LICENSE-APACHE
 ========================================================================
 
 The same text as itoa 1.0.19's LICENSE-APACHE.
 
 ========================================================================
-serde 1.0.229: LICENSE-MIT
+serde 1.0.230: LICENSE-MIT
 ========================================================================
 
 The same text as itoa 1.0.19's LICENSE-MIT.
 
 ========================================================================
-serde_core 1.0.229: LICENSE-APACHE
+serde_core 1.0.230: LICENSE-APACHE
 ========================================================================
 
 The same text as itoa 1.0.19's LICENSE-APACHE.
 
 ========================================================================
-serde_core 1.0.229: LICENSE-MIT
+serde_core 1.0.230: LICENSE-MIT
 ========================================================================
 
 The same text as itoa 1.0.19's LICENSE-MIT.

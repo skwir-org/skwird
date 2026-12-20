@@ -4,8 +4,12 @@ skwird's releases. Each section is its release's notes on GitHub
 (`tools/release/release.sh`): the first is the release being made, dated
 the day it is released.
 
-## Next
+## 0.4.0 (2026-12-21)
 
+- **On crates.io:** `skwird-protocol` and `skwird-client`, so that a
+  program asks skwird with a dependency of its Cargo.toml, its version
+  checked by Cargo, rather than a copy kept in its tree (a copy still
+  works as before).
 - **The index no longer grows and slows day after day.** Each save added
   a file of names and none was ever let go of: after 25 days, a home's
   index took 1 GiB for 320 MiB, and a search took several times as long.

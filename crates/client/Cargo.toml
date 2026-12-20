@@ -4,14 +4,17 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+readme = "README.md"
+keywords = ["skwird", "file-search", "index", "launcher"]
+categories = ["filesystem", "api-bindings"]
 description = "skwird's client: finds or starts an engine, and asks it; and a fake engine for clients' tests"
 
 # Like skwird-protocol, serde and serde_json beside it, and windows-sys on
 # Windows, so that the copies a client keeps build on their own
 # (docs/DESIGN.md, Protocol).
 [dependencies]
-skwird-protocol = { path = "../protocol", version = "0.3.0" }
+skwird-protocol = { path = "../protocol", version = "0.4.0" }
 
 # A connect that does not wait on Linux, which holds one while the
 # engine's queue is full (`connect_to`): a version skwir's lockfile

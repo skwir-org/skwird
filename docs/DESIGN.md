@@ -2297,8 +2297,10 @@ ADR-053, 074, 075):
   Both depend on serde and serde_json, and the client on Windows on
   windows-sys too (since phase 4, step 4: a pipe's read can be timed
   out or cancelled through no call of std's). skwir's lockfile held
-  that version already. Neither is published on crates.io (the user's
-  choice, 2026-11-11). A client copies them
+  that version already. Both are on crates.io from 0.4.0 (the user's
+  choice, 2026-12-20; until then neither was, their choice of
+  2026-11-11), so that a client depends on them by version, as
+  Mandara's launcher would. A client may still copy them
   into its own tree: skwir takes no git dependency (its ADR-050), and
   keeps them as `vendor/skwird-protocol` and `vendor/skwird-client`, as
   it keeps gpui and syntect. skwird's `tools/vendor-client` writes
@@ -2506,7 +2508,8 @@ ADR-053, 074, 075):
    "Removable volumes", as built), each with its own follower of mounts
    for a user's engine.
 9. **The name:** whether `skwird` is free in the distributions. No
-   crate is published on crates.io (the user's choice, 2026-11-11).
+   crate was published on crates.io (the user's choice, 2026-11-11)
+   until 0.4.0's two, `skwird-protocol` and `skwird-client` (2026-12-20).
    Answered on 2026-11-24: free in Debian, Ubuntu, Fedora, Arch, the
    AUR, Homebrew, nixpkgs, winget, crates.io and PyPI (11).
 10. **Snapshots** (found on 2026-11-22, phase 3, step 4): a btrfs

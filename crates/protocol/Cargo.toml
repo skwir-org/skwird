@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+readme = "README.md"
+keywords = ["skwird", "file-search", "index", "launcher"]
+categories = ["filesystem", "api-bindings"]
 description = "skwird's protocol: the messages a client and an engine say, as JSON lines"
 
 # serde and serde_json alone, at versions skwir's lockfile holds, so that
