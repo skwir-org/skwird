@@ -335,6 +335,56 @@ impl Matcher {
             || name_mask & self.required == self.required
     }
 
+    /// How well the term sits in a name it matches, the least the best:
+    /// the name whole, its extensions aside ([`WHOLE`]); at its start; at
+    /// the start of a word of it; elsewhere. A glob names no place, and
+    /// is always elsewhere.
+    pub fn place(&self, name: &[u8]) -> u8 {
+        match &self.how {
+            How::Exact { .. } => WHOLE,
+            How::Glob { .. } => INSIDE,
+            // Where most names and terms are: byte by byte, as they match.
+            How::Substring {
+                ascii,
+                case_sensitive,
+                ..
+            } if name.is_ascii() => {
+                let needle = ascii.as_deref().unwrap_or_default().as_bytes();
+                ascii_places(name, needle, *case_sensitive)
+                    .map(|at| {
+                        let before = at.checked_sub(1).map(|i| char::from(name[i]));
+                        let after = name.get(at + needle.len()).map(|&b| char::from(b));
+                        placed(before, after)
+                    })
+                    .min()
+                    .unwrap_or(INSIDE)
+            }
+            How::Substring {
+                forms,
+                case_sensitive,
+                ..
+            } => {
+                let hay = if *case_sensitive {
+                    String::from_utf8_lossy(name)
+                } else {
+                    Cow::Owned(folded(lowered(name)))
+                };
+                forms
+                    .iter()
+                    .filter(|form| !form.is_empty())
+                    .flat_map(|form| hay.match_indices(form.as_str()))
+                    .map(|(at, found)| {
+                        placed(
+                            hay[..at].chars().next_back(),
+                            hay[at + found.len()..].chars().next(),
+                        )
+                    })
+                    .min()
+                    .unwrap_or(INSIDE)
+            }
+        }
+    }
+
     /// Whether the name, as the filesystem holds it, matches.
     pub fn matches(&self, name: &[u8]) -> bool {
         match &self.how {
@@ -385,21 +435,48 @@ impl Matcher {
     }
 }
 
+/// A term's places in a name ([`Matcher::place`]), the best first.
+const WHOLE: u8 = 0;
+const START: u8 = 1;
+const WORD: u8 = 2;
+const INSIDE: u8 = 3;
+
+/// The place of a term found between two characters, or a name's ends.
+fn placed(before: Option<char>, after: Option<char>) -> u8 {
+    match before {
+        None if after.is_none_or(|c| c == '.') => WHOLE,
+        None => START,
+        Some(c) if !c.is_alphanumeric() => WORD,
+        Some(_) => INSIDE,
+    }
+}
+
 /// Whether ASCII `name` holds ASCII `needle`, already lowercase where
 /// case is ignored, `name` lowercased as it goes.
 fn ascii_contains(name: &[u8], needle: &[u8], case_sensitive: bool) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    name.windows(needle.len()).any(|w| {
-        if case_sensitive {
-            w == needle
-        } else {
-            w.iter()
-                .zip(needle)
-                .all(|(a, b)| a.to_ascii_lowercase() == *b)
-        }
-    })
+    needle.is_empty() || ascii_places(name, needle, case_sensitive).next().is_some()
+}
+
+/// Where ASCII `needle` begins in ASCII `name`, as [`ascii_contains`]
+/// finds it: nowhere for an empty one.
+fn ascii_places<'a>(
+    name: &'a [u8],
+    needle: &'a [u8],
+    case_sensitive: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    name.windows(needle.len().max(1))
+        .enumerate()
+        .filter(move |(_, w)| {
+            !needle.is_empty()
+                && if case_sensitive {
+                    *w == needle
+                } else {
+                    w.iter()
+                        .zip(needle)
+                        .all(|(a, b)| a.to_ascii_lowercase() == *b)
+                }
+        })
+        .map(|(at, _)| at)
 }
 
 /// A part of a glob ([`glob_parts`]) as case ignored folds it: a literal

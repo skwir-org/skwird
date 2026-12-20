@@ -766,6 +766,13 @@ impl View<'_> {
         self.cols[I_MTIME].get(i)
     }
 
+    /// An entry's modification time, if the index holds it: its columns
+    /// alone read.
+    pub fn item_mtime(&self, i: usize) -> Option<Time> {
+        self.item_has_attrs(i)
+            .then(|| self.time(I_MTIME, I_MTIME_NS, i))
+    }
+
     pub fn item_child(&self, i: usize) -> Option<FolderId> {
         self.cols[I_CHILD]
             .get(i)

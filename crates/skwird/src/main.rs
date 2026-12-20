@@ -5,11 +5,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use skwird_client::{Client, Find};
-use skwird_protocol::{Coverage, Match, NameTerm, Proof, Query, WirePath};
+use skwird_protocol::{BEST, Coverage, Match, NameTerm, Order, Proof, Query, WirePath};
 
 const USAGE: &str = "\
 usage: skwird serve [--system] [--root PATH]... [--idle SECONDS | --forever] [--threads N]
-       skwird find TERM [--in PATH] [--limit N] [--case]
+       skwird find TERM [--also TERM]... [--leave-out NAME]... [--in PATH]
+                        [--best] [--limit N] [--case]
        skwird coverage [PATH]
        skwird totals [PATH]
        skwird sync [PATH]
@@ -22,7 +23,10 @@ serve     the user's engine: it indexes the roots (the home by default),
           answers on its socket, and goes once its last client has been
           gone SECONDS (SKWIRD_IDLE, or 60), or never with --forever
 find      the entries whose names hold TERM (a glob where it holds * ? or
-          [), as skwir matches them, below PATH (the current folder)
+          [), as skwir matches them, below PATH (the current folder);
+          --also: that hold this TERM too; --leave-out: none of this NAME
+          (or glob), nor below a folder of it; --best: the best first, by
+          where the terms are in the name, then the last modified
 coverage  how far answers below PATH can be trusted
 totals    what PATH holds (the current folder): each child's allocated
           bytes, files and folders, the largest first, then its own and
@@ -57,6 +61,10 @@ struct Args {
     idle: Option<Duration>,
     threads: usize,
     term: Option<String>,
+    /// `find`'s further terms, and the names it leaves out.
+    also: Vec<String>,
+    leave_out: Vec<String>,
+    best: bool,
     path: Option<PathBuf>,
     /// The folders `watch` names, and whether it takes them back.
     folders: Vec<PathBuf>,
@@ -86,6 +94,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
         )),
         threads: std::thread::available_parallelism().map_or(4, std::num::NonZero::get),
         term: None,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        best: false,
         path: None,
         limit: None,
         case: false,
@@ -109,6 +120,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--in" => parsed.path = Some(PathBuf::from(it.next().ok_or("--in takes a folder")?)),
             "--limit" => parsed.limit = Some(number(it.next(), "--limit")?),
             "--case" => parsed.case = true,
+            "--also" => parsed
+                .also
+                .push(it.next().ok_or("--also takes a term")?.clone()),
+            "--leave-out" => parsed
+                .leave_out
+                .push(it.next().ok_or("--leave-out takes a name")?.clone()),
+            "--best" => parsed.best = true,
             "--remove" => parsed.remove = true,
             "--system" => parsed.system = true,
             "--if-mine" => parsed.if_mine = true,
@@ -253,13 +271,26 @@ fn run(args: &Args) -> Result<(), String> {
             let term = args.term.clone().ok_or("find takes a term")?;
             let root = folder(args)?;
             let mut c = client()?;
+            let more = args.best || !args.also.is_empty() || !args.leave_out.is_empty();
+            if more && !c.welcome().features.iter().any(|f| f == BEST) {
+                return Err("this engine takes no --best, --also or --leave-out".into());
+            }
+            let named = |how, text: &String| NameTerm {
+                how,
+                text: text.clone(),
+                case_sensitive: args.case,
+            };
             let query = Query {
                 root: WirePath::of(&root),
-                name: Some(NameTerm {
-                    how: Match::Skwir,
-                    text: term,
-                    case_sensitive: args.case,
-                }),
+                name: Some(named(Match::Skwir, &term)),
+                also: args.also.iter().map(|t| named(Match::Skwir, t)).collect(),
+                // A name whole, or a glob: `.*` is every hidden one.
+                leave_out: args
+                    .leave_out
+                    .iter()
+                    .map(|t| named(Match::Glob, t))
+                    .collect(),
+                order: if args.best { Order::Best } else { Order::Index },
                 kinds: None,
                 size: None,
                 mtime: None,

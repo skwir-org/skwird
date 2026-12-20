@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use skwird_crawl::{Attrs, Entry, FileId, Kind, Time, Why};
-use skwird_index::{Hit, Proof};
+use skwird_index::{Hit, NameQuery, Pattern, Proof, Rank, Ranker};
 use skwird_protocol as wire;
 
 pub fn time(t: Time) -> wire::Instant {
@@ -18,6 +18,28 @@ pub fn time_of(t: wire::Instant) -> Time {
         sec: t.sec,
         nsec: t.nsec,
     }
+}
+
+pub fn name_of(n: &wire::NameTerm) -> NameQuery {
+    NameQuery {
+        pattern: match n.how {
+            wire::Match::Skwir => Pattern::Skwir(n.text.clone()),
+            wire::Match::Substring => Pattern::Substring(n.text.clone()),
+            wire::Match::Glob => Pattern::Glob(n.text.clone()),
+            wire::Match::Exact => Pattern::Exact(n.text.clone()),
+        },
+        case_sensitive: n.case_sensitive,
+    }
+}
+
+/// How an answer ranks among several roots' (`skwird_index::best`).
+pub fn rank(ranker: &Ranker, e: &wire::Entry) -> Rank {
+    let path = e.path.to_path();
+    let name = Path::new(path.file_name().unwrap_or_default());
+    ranker.rank(
+        &skwird_index::log::path_bytes(name),
+        e.attrs.map(|a| time_of(a.mtime)),
+    )
 }
 
 pub fn kind(k: Kind) -> wire::Kind {

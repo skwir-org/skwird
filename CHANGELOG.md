@@ -12,6 +12,12 @@ the day it is released.
   A save now merges those files, and lets go of the names no file has
   any more. An index grown so is put right at its first save, which
   takes a few seconds on a large home.
+- **The best answers first,** for launchers: a query may ask for names that
+  match several terms, leave out names and everything below a folder that
+  has one (hidden folders, `node_modules`), and have the best answers
+  first: by where the terms are in the name, then the last modified. On
+  the command line, `skwird find TERM --also TERM --leave-out NAME --best`.
+  An engine that does it says `best` in its hello.
 
 ## 0.3.0 (2026-11-26)
 

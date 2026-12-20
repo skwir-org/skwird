@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use skwird_index::block::FolderId;
 use skwird_index::keeper::Event;
-use skwird_index::{Index, NameQuery, Pattern, Query, Sight};
+use skwird_index::{Index, LeftOut, Query, Ranker, Sight};
 use skwird_protocol::{self as wire, Answer, Ask, Request, Response, WirePath};
 
 use crate::asker::{Asker, Seeing};
@@ -81,6 +81,9 @@ pub(crate) fn batches<T: serde::Serialize>(items: &[T]) -> impl Iterator<Item = 
 /// most results a query gives, and the most queries a user runs at once.
 const MOST_RESULTS: u64 = 100_000;
 const MOST_QUERIES: usize = 4;
+/// The most names a query asks for and leaves out, its first aside: each
+/// is tried on every name of the index.
+const MOST_TERMS: usize = 64;
 /// And the most connections a user holds open at once.
 const MOST_CONNECTIONS: usize = 64;
 
@@ -1211,16 +1214,15 @@ fn answer_query(
         (l, false) => l,
     };
     let limit = most.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
+    if query.also.len() + query.leave_out.len() > MOST_TERMS {
+        return failure("bad_request", "a query takes fewer terms");
+    }
+    let best = query.order == wire::Order::Best;
     let asked = Query {
-        name: query.name.as_ref().map(|n| NameQuery {
-            pattern: match n.how {
-                wire::Match::Skwir => Pattern::Skwir(n.text.clone()),
-                wire::Match::Substring => Pattern::Substring(n.text.clone()),
-                wire::Match::Glob => Pattern::Glob(n.text.clone()),
-                wire::Match::Exact => Pattern::Exact(n.text.clone()),
-            },
-            case_sensitive: n.case_sensitive,
-        }),
+        name: query.name.as_ref().map(convert::name_of),
+        also: query.also.iter().map(convert::name_of).collect(),
+        leave_out: query.leave_out.iter().map(convert::name_of).collect(),
+        best,
         kinds: query
             .kinds
             .as_ref()
@@ -1240,8 +1242,19 @@ fn answer_query(
     if !matches!(coverage.names, wire::Proof::NotCovered(_)) {
         let mut below = shared.roots_below(&path, i);
         below.sort_by_key(|&j| shared.root(j).components().count());
+        // A root at or below a folder left out is too: not asked, it stays
+        // the hole it is.
+        if let Ok(left_out) = LeftOut::new(&asked) {
+            below.retain(|&j| {
+                !shared
+                    .root(j)
+                    .strip_prefix(&path)
+                    .is_ok_and(|rel| left_out.path(rel))
+            });
+        }
         for j in below {
-            if entries.len() > limit {
+            // The best may be in any root: each is asked then.
+            if entries.len() > limit && !best {
                 break;
             }
             let Ok((more, inner)) = answer_in(shared, j, Path::new(""), &asked, who) else {
@@ -1249,6 +1262,9 @@ fn answer_query(
             };
             coverage = at_root_below(coverage, &shared.root(j), inner);
             entries.extend(more);
+        }
+        if best && let Ok(ranker) = Ranker::new(&asked) {
+            entries.sort_by_cached_key(|e| convert::rank(&ranker, e));
         }
     }
     let mut truncated = entries.len() > limit;
@@ -1362,10 +1378,11 @@ pub(crate) fn named<T: Send + 'static>(
 }
 
 /// What this engine says it does beyond its version (`Welcome::features`):
-/// names in both forms everywhere; at a user's engine, removable volumes
+/// names in both forms and the best answers first everywhere; at a user's
+/// engine, removable volumes
 /// (`skwird_crawl::removable`) and `stop`.
 fn features(system: bool) -> Vec<String> {
-    let mut said = vec![wire::NAMES_BOTH_FORMS.to_owned()];
+    let mut said = vec![wire::NAMES_BOTH_FORMS.to_owned(), wire::BEST.to_owned()];
     if !system {
         said.extend([wire::VOLUMES.to_owned(), wire::STOP.to_owned()]);
     }

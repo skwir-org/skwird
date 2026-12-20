@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use skwird_client::{Client, Find};
 use skwird_protocol::{
-    Complete, Event, Keeping, Links, Match, NameTerm, NotLive, Proof, Query, Why, WirePath,
+    BEST, Complete, Event, Keeping, Links, Match, NameTerm, NotLive, Order, Proof, Query, Why,
+    WirePath,
 };
 use skwird_testkit::{Scratch, in_namespace, reference_walk};
 
@@ -138,6 +139,9 @@ fn everything(root: &Path) -> Query {
         mtime: None,
         limit: None,
         links: Links::Own,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        order: Order::Index,
     }
 }
 
@@ -243,6 +247,62 @@ fn a_link_is_answered_whatever_its_size_when_asked() {
         unfiltered,
         BTreeSet::from([home.join("big.bin"), home.join("to big")])
     );
+}
+
+/// A launcher's query: the engine says it takes one, and answers the best
+/// first, nothing left out among them; `done` says there were more. One
+/// with too many terms is refused, and so is a glob that does not compile.
+#[test]
+fn a_launcher_is_answered_the_best_first() {
+    let mut env = Env::new("engine-best");
+    let home = env.home();
+    for name in [
+        "docs/old report.txt",
+        "docs/report.txt",
+        "docs/reporting.txt",
+        ".cache/report.txt",
+    ] {
+        env.s.file(home.join(name));
+    }
+    env.engine(30);
+    let mut c = env.client("a test");
+    assert!(c.welcome().features.iter().any(|f| f == BEST));
+    let glob = |text: &str| NameTerm {
+        how: Match::Glob,
+        text: text.to_owned(),
+        case_sensitive: false,
+    };
+    let mut query = Query {
+        leave_out: vec![glob(".*")],
+        order: Order::Best,
+        limit: Some(2),
+        ..named(&home, "rep")
+    };
+    query.also = vec![glob("*.txt")];
+    let mut names = Vec::new();
+    let done = c
+        .query(&query, |batch| {
+            names.extend(batch.iter().map(|e| e.path.to_path()));
+            true
+        })
+        .unwrap();
+    assert_eq!(names.len(), 2);
+    assert!(
+        !names.contains(&home.join("docs/old report.txt")),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&home.join(".cache/report.txt")),
+        "{names:?}"
+    );
+    assert!(done.truncated);
+    for leave_out in [vec![glob("a"); 1000], vec![glob("a[")]] {
+        let refused = Query {
+            leave_out,
+            ..query.clone()
+        };
+        assert!(c.query(&refused, |_| true).is_err());
+    }
 }
 
 /// A change made behind the engine's back is in the answer after a sync,

@@ -6,6 +6,7 @@
 //! - [`Index::query`] answers a [`Query`] below a folder;
 //! - [`store`] saves an index to a folder of its own, and maps it back.
 
+pub mod best;
 pub mod block;
 pub mod build;
 pub mod chunk;
@@ -24,6 +25,7 @@ pub mod totals;
 pub mod tree;
 pub mod update;
 
+pub use best::{LeftOut, Rank, Ranker};
 pub use build::build;
 pub use index::{Hit, Index, Query, Sight, SightOf, Sizes};
 pub use matching::{NameQuery, Pattern};

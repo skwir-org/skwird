@@ -2970,6 +2970,24 @@ of a name each, by a folder made again at each of 14 saves, a snapshot
 taken before each, and by a tidying that fails half-way. Timed on a copy
 of that index. **Not tried:** an engine live for days with it.
 
+## The best answers first, for launchers (2026-12-20)
+
+Asked for a launcher that would search files through skwird while its user
+types. **Built:** a query's `also`, `leave_out` and `order: best` (DESIGN
+7, "The best answers first"), the engine's word `best`, and `skwird find`'s
+`--also`, `--leave-out` and `--best`. Held by a fresh walk sorted the same
+way, in one chunk and in many, and at the engine.
+
+**Measured** on a developer's home (7.3 million entries, 3.2 million names,
+an index just built, the client's process included, medians): 20 best
+answers, hidden folders, `node_modules` and `target` left out, in 73 to
+76 ms for a word, 50 ms for two, 139 ms for two letters, 337 ms for one. The
+first 200 in the index's order take 41 to 80 ms, as at 0.3.0, and all or
+nearly all of them were hidden. A search no name matches takes about 30 ms.
+
+**Left:** one and two letters: a launcher had better ask from the third, or the
+scan be made to pass over a folder left out with all below it at once.
+
 ## Later
 
 - Packages, beside skwir's: skwir.org's apt and dnf repositories, the

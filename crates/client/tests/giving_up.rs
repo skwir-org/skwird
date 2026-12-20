@@ -78,6 +78,9 @@ fn everything() -> Query {
         mtime: None,
         limit: None,
         links: skwird_client::protocol::Links::Own,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        order: skwird_client::protocol::Order::Index,
     }
 }
 

@@ -3,16 +3,18 @@
 //! skwir matches them, kinds, ranges of size and of modification time,
 //! all under one folder, whose subtree is one range of the index.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skwird_crawl::{Attrs, FileId, Kind, Time};
 
+use crate::best::{LeftOut, Rank, Ranker};
 use crate::block::{FolderId, NameId};
 use crate::chunk::{View, ZONE, kind_code};
-use crate::matching::{Matcher, NameQuery};
+use crate::matching::NameQuery;
 use crate::names::Names;
 use crate::packed::RUN;
 use crate::packed::from_signed;
@@ -50,6 +52,12 @@ pub type SightOf<'a> = &'a (dyn Fn(FolderId, &mut HashMap<FolderId, Sight>) -> S
 #[derive(Clone, Debug, Default)]
 pub struct Query {
     pub name: Option<NameQuery>,
+    /// More terms the name must match, `name` aside.
+    pub also: Vec<NameQuery>,
+    /// Names left out: an entry that has one, and everything below a
+    /// folder that has one. The folder asked, and those above it, are not
+    /// judged: who asks below a folder means to.
+    pub leave_out: Vec<NameQuery>,
     pub kinds: Option<Vec<Kind>>,
     /// Sizes, in bytes. An entry whose attributes the index does not hold
     /// (a mount point) matches no size.
@@ -57,8 +65,10 @@ pub struct Query {
     /// Modification times. As for sizes, an entry without attributes
     /// matches none.
     pub mtime: Option<RangeInclusive<Time>>,
-    /// At most this many answers, in the index's order.
+    /// At most this many answers, in the index's order, or the best.
     pub limit: Option<usize>,
+    /// The best answers, the best first ([`crate::best`]).
+    pub best: bool,
     /// A link answers whatever `size` and `mtime` say (the protocol's
     /// `links: unfiltered`): a client judges it by what it opens.
     pub unfiltered_links: bool,
@@ -244,15 +254,15 @@ impl Index {
             .collect()
     }
 
-    /// Which names match, a bit each, scored on threads of their own.
-    fn matching(&self, matcher: &Matcher) -> Vec<u64> {
+    /// Which names `holds` holds for, a bit each, scored on threads of
+    /// their own.
+    fn matching(&self, holds: &(dyn Fn(NameId) -> bool + Sync)) -> Vec<u64> {
         let count = self.names.len();
         let words = count.div_ceil(64);
         let threads = std::thread::available_parallelism()
             .map_or(4, std::num::NonZero::get)
             .clamp(1, 8);
         let per = words.div_ceil(threads).max(1);
-        let names = &self.names;
         std::thread::scope(|scope| {
             let parts: Vec<_> = (0..words)
                 .step_by(per)
@@ -266,8 +276,7 @@ impl Index {
                                 if id >= count {
                                     break;
                                 }
-                                let id = id as NameId;
-                                if matcher.could(names.mask(id)) && matcher.matches(names.get(id)) {
+                                if holds(id as NameId) {
                                     bits[w - from] |= 1 << b;
                                 }
                             }
@@ -283,6 +292,36 @@ impl Index {
         })
     }
 
+    /// Where `ranker`'s terms are in each name `matched` says holds them, on
+    /// threads of their own: once a name, however many entries have it.
+    fn places(&self, matched: &[u64], ranker: &Ranker) -> Places {
+        let mut of = vec![u8::MAX; matched.len() * 64];
+        let threads = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZero::get)
+            .clamp(1, 8);
+        let per = matched.len().div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for (g, (words, places)) in matched.chunks(per).zip(of.chunks_mut(per * 64)).enumerate()
+            {
+                scope.spawn(move || {
+                    for (w, &word) in words.iter().enumerate() {
+                        let mut left = word;
+                        while left != 0 {
+                            let b = left.trailing_zeros() as usize;
+                            left &= left - 1;
+                            let id = (g * per + w) * 64 + b;
+                            places[w * 64 + b] = ranker.place(self.names.get(id as NameId));
+                        }
+                    }
+                });
+            }
+        });
+        Places {
+            least: of.iter().copied().min().unwrap_or(0),
+            of,
+        }
+    }
+
     /// The entries below `root` that answer `query`, in the index's
     /// order, or why the query cannot run (a glob that does not compile).
     /// The names are scored once; the subtree's ranges are then scanned
@@ -295,20 +334,28 @@ impl Index {
     /// [`Index::query`] for an asker (DESIGN 4): an entry answers only if
     /// `sight` says its folder's entries are seen. An entry that would
     /// answer, in a folder whose sight is not known, is withheld, and its
-    /// folder given back: not covered for this answer.
+    /// folder given back: not covered for this answer. Asked the best, one
+    /// that could not be among them is not looked at, nor its folder.
     pub fn query_seen(
         &self,
         root: FolderId,
         query: &Query,
         sight: Option<SightOf<'_>>,
     ) -> Result<(Vec<Hit>, Vec<FolderId>), String> {
-        let names = query
-            .name
-            .as_ref()
-            .map(|q| Matcher::new(q).map(|m| self.matching(&m)))
-            .transpose()?;
+        let ranker = Ranker::new(query)?;
+        let leave_out = LeftOut::new(query)?;
+        let names = (!ranker.is_empty()).then(|| {
+            self.matching(&|id| ranker.matches(self.names.mask(id), || self.names.get(id)))
+        });
+        let places = query.best.then(|| match &names {
+            Some(matched) => self.places(matched, &ranker),
+            None => Places::default(),
+        });
         let filter = Filter {
             names: names.as_deref(),
+            left_out: (!leave_out.is_empty()).then_some(&leave_out),
+            root,
+            places: places.as_ref(),
             kinds: query.kinds.as_ref().map_or(0b1111, |ks| {
                 ks.iter().fold(0, |m, &k| m | 1 << kind_code(k))
             }),
@@ -330,13 +377,15 @@ impl Index {
             let filter = &filter;
             let handles: Vec<_> = ranges
                 .chunks(per)
-                .map(|group| {
+                .enumerate()
+                .map(|(g, group)| {
                     scope.spawn(move || {
                         let mut found = Found::default();
-                        for (chunk, blocks) in group {
+                        for (n, (chunk, blocks)) in group.iter().enumerate() {
                             if found.hits.len() >= limit {
                                 break;
                             }
+                            found.range = g * per + n;
                             self.scan(*chunk, blocks.clone(), filter, limit, &mut found);
                         }
                         found
@@ -349,12 +398,22 @@ impl Index {
                 .collect()
         });
         let mut hits = Vec::new();
+        let mut best = Vec::new();
         let mut unknown = std::collections::BTreeSet::new();
         for part in parts {
             hits.extend(part.hits);
+            best.extend(part.best);
             unknown.extend(part.unknown);
         }
         hits.truncate(limit);
+        // Each thread kept its best: the best of them all are among those.
+        best.sort_unstable();
+        best.truncate(limit);
+        let mut paths = HashMap::new();
+        hits.extend(best.into_iter().map(|(_, range, j)| {
+            let view = self.tree.chunk(ranges[range].0).view();
+            self.hit(&view, j, &mut paths)
+        }));
         Ok((hits, unknown.into_iter().collect()))
     }
 
@@ -374,6 +433,8 @@ impl Index {
         let mut names = [0u64; RUN];
         let mut kinds = [0u64; RUN];
         let mut i = items.start;
+        // The end of the last folder left out: its entries are passed over.
+        let mut past = 0;
         while i < items.end {
             let zone = i / ZONE;
             let zone_end = ((zone + 1) * ZONE).min(items.end);
@@ -394,12 +455,20 @@ impl Index {
                             .times
                             .as_ref()
                             .is_some_and(|r| tmax < *r.start() || tmin > *r.end()));
-            if passed {
+            if passed
+                || filter
+                    .places
+                    .is_some_and(|p| found.beats(p.least, tmax, limit))
+            {
                 i = zone_end;
                 continue;
             }
             // A zone's first entry begins a run: zones are runs' multiples.
             while i < zone_end {
+                if i < past {
+                    i = past;
+                    continue;
+                }
                 let run = i / RUN;
                 let first = run * RUN;
                 let end = (first + RUN).min(zone_end);
@@ -410,6 +479,9 @@ impl Index {
                     kinds_col.decode_run(run, &mut kinds);
                 }
                 for j in i..end {
+                    if j < past {
+                        continue;
+                    }
                     if let Some(bits) = filter.names {
                         let n = names[j - first] as usize;
                         if bits[n / 64] & (1 << (n % 64)) == 0 {
@@ -423,21 +495,102 @@ impl Index {
                         if found.hits.len() >= limit {
                             return;
                         }
-                        match found.sight(filter, view.folder(view.block_of(j))) {
-                            Sight::Seen => {
-                                let hit = self.hit(&view, j, &mut found.paths);
-                                found.hits.push(hit);
-                            }
-                            Sight::Hidden => {}
-                            Sight::Unknown => {
-                                found.unknown.insert(view.folder(view.block_of(j)));
-                            }
-                        }
+                        past = self.answer(&view, j, filter, limit, found);
                     }
                 }
                 i = end;
             }
         }
+    }
+
+    /// Add entry `j`, which holds what `filter` asks, unless it is left out,
+    /// not seen, or not among the best where those are asked. Gives back
+    /// the end of its folder's entries if that is left out whole, to pass
+    /// over them; otherwise 0.
+    fn answer(
+        &self,
+        view: &View<'_>,
+        j: usize,
+        filter: &Filter<'_>,
+        limit: usize,
+        found: &mut Found,
+    ) -> usize {
+        // Ranked first: most are not among the best, and
+        // what is above each is not looked at.
+        let name = view.item_name(j);
+        let mut rank = None;
+        if let Some(places) = filter.places {
+            let place = places.of.get(name as usize).copied().unwrap_or(0);
+            if found.beats(place, u64::MAX, limit) {
+                return 0;
+            }
+            let r = (place, Reverse(view.item_mtime(j)));
+            if !found.keeps(r, j, limit) {
+                return 0;
+            }
+            rank = Some(r);
+        }
+        let block = view.block_of(j);
+        let folder = view.folder(block);
+        if let Some(leave_out) = filter.left_out {
+            if self.below_left_out(leave_out, filter.root, folder, &mut found.below) {
+                return view.entries(block).end;
+            }
+            if leave_out.name(self.names.mask(name), || self.names.get(name)) {
+                return 0;
+            }
+        }
+        match found.sight(filter, folder) {
+            Sight::Seen => {
+                if let Some(rank) = rank {
+                    found.keep(rank, j, limit);
+                } else {
+                    let hit = self.hit(view, j, &mut found.paths);
+                    found.hits.push(hit);
+                }
+            }
+            Sight::Hidden => {}
+            Sight::Unknown => {
+                found.unknown.insert(folder);
+            }
+        }
+        0
+    }
+
+    /// Whether `folder`, or one above it below `root`, has a name left out.
+    /// What is found is kept in `memo`.
+    fn below_left_out(
+        &self,
+        leave_out: &LeftOut,
+        root: FolderId,
+        folder: FolderId,
+        memo: &mut HashMap<FolderId, bool>,
+    ) -> bool {
+        let named = |id| leave_out.name(self.names.mask(id), || self.names.get(id));
+        let mut passed = Vec::new();
+        let mut at = folder;
+        let out = loop {
+            if at == root {
+                break false;
+            }
+            if let Some(&known) = memo.get(&at) {
+                break known;
+            }
+            passed.push(at);
+            let Some(loc) = self.tree.loc(at) else {
+                break false;
+            };
+            let view = self.tree.chunk(loc.chunk).view();
+            let Some(parent) = view.parent(loc.block as usize) else {
+                break false;
+            };
+            if named(view.name(loc.block as usize)) {
+                break true;
+            }
+            at = parent;
+        };
+        memo.extend(passed.into_iter().map(|f| (f, out)));
+        out
     }
 
     fn hit(&self, view: &View<'_>, j: usize, paths: &mut HashMap<FolderId, PathBuf>) -> Hit {
@@ -565,10 +718,25 @@ pub struct Sizes {
     pub names_bytes: u64,
 }
 
+/// Where a query's terms are in each name that holds them, by its number
+/// ([`Ranker::place`]): none where it asks nothing of names.
+#[derive(Default)]
+struct Places {
+    of: Vec<u8>,
+    /// The least of them, the best a name has.
+    least: u8,
+}
+
 /// A query's parts, compiled for a scan.
 struct Filter<'a> {
     /// Which names answer, a bit each.
     names: Option<&'a [u64]>,
+    /// The names left out, if any is.
+    left_out: Option<&'a LeftOut>,
+    /// The folder asked.
+    root: FolderId,
+    /// Each name's place, where the best are asked.
+    places: Option<&'a Places>,
     /// Which kinds answer, a bit each.
     kinds: u64,
     /// The modification times' seconds that answer, as zones keep them.
@@ -584,6 +752,14 @@ struct Filter<'a> {
 #[derive(Default)]
 struct Found {
     hits: Vec<Hit>,
+    /// The best so far, the worst of them on top: each its rank, the
+    /// range it is in among the query's, and its place in that chunk. No
+    /// path is made for one that another takes the place of.
+    best: BinaryHeap<(Rank, usize, usize)>,
+    /// The range being scanned, among the query's.
+    range: usize,
+    /// The folders met, and whether each is below a name left out.
+    below: HashMap<FolderId, bool>,
     paths: HashMap<FolderId, PathBuf>,
     seen: HashMap<FolderId, Sight>,
     /// The last folder asked of, and its sight: entries come a folder at
@@ -593,6 +769,35 @@ struct Found {
 }
 
 impl Found {
+    /// Whether the `limit` best so far all come before any entry placed at
+    /// `place`, modified in second `mtime` at the latest, as zones keep it.
+    fn beats(&self, place: u8, mtime: u64, limit: usize) -> bool {
+        self.best.len() >= limit
+            && self.best.peek().is_some_and(|((worst, at), ..)| {
+                place > *worst
+                    || place == *worst && at.0.is_some_and(|t| mtime < from_signed(t.sec))
+            })
+    }
+
+    /// Whether entry `j` of the range being scanned is among the `limit`
+    /// best so far.
+    fn keeps(&self, rank: Rank, j: usize, limit: usize) -> bool {
+        self.best.len() < limit
+            || self
+                .best
+                .peek()
+                .is_some_and(|worst| (rank, self.range, j) < *worst)
+    }
+
+    /// Keep entry `j` of the range being scanned among the `limit` best, in
+    /// the worst one's place if there are as many ([`Found::keeps`]).
+    fn keep(&mut self, rank: Rank, j: usize, limit: usize) {
+        if self.best.len() >= limit {
+            self.best.pop();
+        }
+        self.best.push((rank, self.range, j));
+    }
+
     fn sight(&mut self, filter: &Filter<'_>, folder: FolderId) -> Sight {
         let Some(sight) = filter.sight else {
             return Sight::Seen;

@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use skwird_client::Client;
-use skwird_protocol::{Links, Match, NameTerm, Proof, Query, Why, WirePath};
+use skwird_protocol::{Links, Match, NameTerm, Order, Proof, Query, Why, WirePath};
 use skwird_testkit::{Scratch, reference_walk};
 
 /// A scratch home, its XDG folders, and the engines run in it.
@@ -138,6 +138,9 @@ fn everything(root: &Path) -> Query {
         mtime: None,
         limit: None,
         links: Links::Own,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        order: Order::Index,
     }
 }
 

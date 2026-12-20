@@ -217,13 +217,13 @@ impl Reader<'_> {
 /// on Windows ([`skwird_crawl::wtf8`]), as the crawl gives names. Never
 /// Rust's encoded bytes of an `OsStr`, which it does not promise.
 #[cfg(unix)]
-pub(crate) fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+pub fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
     use std::os::unix::ffi::OsStrExt;
     std::borrow::Cow::Borrowed(path.as_os_str().as_bytes())
 }
 
 #[cfg(windows)]
-pub(crate) fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+pub fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
     skwird_crawl::wtf8::bytes(path)
 }
 
@@ -231,7 +231,7 @@ pub(crate) fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
 // Where neither Unix's bytes nor WTF-8 are, Rust's own are all there is:
 // no engine serves there (rule 7).
 #[allow(clippy::disallowed_methods)]
-pub(crate) fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+pub fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(path.as_os_str().as_encoded_bytes())
 }
 

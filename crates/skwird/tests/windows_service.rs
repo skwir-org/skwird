@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use skwird_client::{Client, Find};
-use skwird_protocol::{Links, Match, NameTerm, Proof, Query, Scope, Why, WirePath};
+use skwird_protocol::{Links, Match, NameTerm, Order, Proof, Query, Scope, Why, WirePath};
 use skwird_testkit::{Scratch, User};
 
 fn program() -> PathBuf {
@@ -78,6 +78,9 @@ fn named(root: &Path, text: &str) -> Query {
         mtime: None,
         limit: None,
         links: Links::Own,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        order: Order::Index,
     }
 }
 

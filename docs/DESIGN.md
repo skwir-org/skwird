@@ -917,6 +917,30 @@ device and an inode do not name one file.
     answered, and travels byte for byte.
 
   Fuzzy scoring stays open (question 5).
+- **The best answers first** (2026-12-20, for a launcher, which shows a
+  few names while its user types). In the index's order, a limit keeps
+  the first names met, which on a home are mostly caches'. So a query may
+  ask, and an engine that does it says `best` in its hello:
+  - `also`: more terms the name must match, each as `name` is;
+  - `leave_out`: names left out, and everything below a folder that has
+    one (`.*` for what is hidden). The folder asked, and those above it,
+    are not judged: who asks below `.config` means to. skwird leaves out
+    nothing of its own accord: what is worth showing is the client's to
+    say, and the coverage is the folder's, as for any query;
+  - `order: best`: the `limit` best answers, the best first, by where the
+    terms are in the name (it whole, its extensions aside; its start; a
+    word's start; elsewhere; several terms' places added up), then the
+    last modified. No score travels, so that the order may be made better
+    without changing the protocol. It judges names and times alone, never
+    types (rule 5).
+
+  Each thread keeps its best as it scans; an entry is ranked before
+  anything above it is read, so what is left out is looked for only among
+  the few that rank. A name is placed once, however many entries have it,
+  and a zone too old to hold one of the best is passed over.
+  An engine without the word reads past the three fields: its answer is
+  wider, never narrower, but not the best, so a client asks for the word
+  first.
 - **The command line** has a text syntax of its own, compiled to the
   same queries.
 - **Answers may be wider, never narrower.** An answer may hold more
@@ -1974,7 +1998,9 @@ ADR-053, 074, 075):
   - `coverage {root}`;
   - `sync {root}`: the barrier, or the check where nothing watches the
     root (2);
-  - `query {root, names, kinds, sizes, times, limit, rank}`: streamed
+  - `query {root, name, also, leave_out, kinds, size, mtime, limit, links,
+    order}` (the last four named since: 7, "The best answers first"):
+    streamed
     batches of results, then `done` with the coverage that held. A link
     meets sizes and times by its own, as the crawl never follows one
     (`links: own`, the default, never written). With `links: unfiltered`

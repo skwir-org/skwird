@@ -200,6 +200,152 @@ fn filtered(walked: &Walked, root: &Path, query: &Query) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Where a term is in a name, as `Query::best` ranks it, for ASCII names
+/// and terms: the name whole but for its extensions, its start, a word's
+/// start, elsewhere.
+fn place(term: &str, name: &str) -> usize {
+    let (term, name) = (term.to_lowercase(), name.to_lowercase());
+    let starts = |from: usize| name[from..].starts_with(&term);
+    if name == term || name.starts_with(&format!("{term}.")) {
+        0
+    } else if starts(0) {
+        1
+    } else if (1..name.len()).any(|i| starts(i) && !name.as_bytes()[i - 1].is_ascii_alphanumeric())
+    {
+        2
+    } else {
+        3
+    }
+}
+
+/// A tree of names alike in several places, some to leave out, each time
+/// its own.
+fn tree_of_reports(s: &Scratch) {
+    let mut made = 0;
+    for folder in [
+        "work/2026",
+        "work/report",
+        ".cache/report",
+        "app/node_modules/x",
+        "app",
+    ] {
+        for name in [
+            "report",
+            "Report.pdf",
+            "report.tar.gz",
+            "reporting 2026.txt",
+            "my report 2026.odt",
+            "2026-report.md",
+            "preporter.c",
+            ".report",
+            "notes 2026",
+        ] {
+            let path = PathBuf::from(folder).join(name);
+            s.write(&path, b"x");
+            made += 1;
+            let file = std::fs::File::options().write(true).open(s.join(&path));
+            // Times of their own, in no order of their names.
+            let set = file
+                .unwrap()
+                .set_modified(at(1_700_000_000 + made * 7919 % 1009));
+            set.unwrap();
+        }
+    }
+    // Enough names alike for whole zones that none of the best is in, one
+    // folder's newer than the others'.
+    for (folder, time) in [
+        ("older", 1_600_000_000),
+        ("newer", 1_800_000_000),
+        ("oldest", 1_500_000_000),
+    ] {
+        for i in 0..1500 {
+            let path = PathBuf::from(folder).join(format!("report.{i:04}"));
+            s.file(&path);
+            let file = std::fs::File::options().write(true).open(s.join(&path));
+            let set = file.unwrap().set_modified(at(time + i * 7919 % 1009));
+            set.unwrap();
+        }
+    }
+}
+
+/// The best answers are the best of a fresh walk's, in order, whatever
+/// their number and the index's cut: every term held, nothing left out nor
+/// below a folder left out, the folder asked aside.
+#[test]
+fn the_best_answers_are_a_walks_sorted() {
+    let s = Scratch::new("index-best");
+    tree_of_reports(&s);
+    let walked = walk(s.path());
+    let term = |text: &str| NameQuery {
+        pattern: Pattern::Skwir(text.to_owned()),
+        case_sensitive: false,
+    };
+    let left_out = |name: &str| name.starts_with('.') || name == "node_modules";
+    for limits in [
+        Limits::default(),
+        Limits {
+            target: 8,
+            max: 12,
+            min: 3,
+        },
+    ] {
+        let index = indexed(&s, limits);
+        for root in ["", "work", ".cache", "app/node_modules"] {
+            for terms in [
+                vec!["report"],
+                vec!["report", "2026"],
+                vec!["2026", "rep"],
+                vec!["zzz"],
+            ] {
+                let mut expected: Vec<_> = walked
+                    .iter()
+                    .filter_map(|(path, &(.., mtime))| {
+                        let rel = path.strip_prefix(root).ok()?;
+                        let name = path.file_name()?.to_str()?;
+                        let held = terms.iter().all(|t| name.to_lowercase().contains(t));
+                        let out = rel.iter().any(|part| left_out(part.to_str().unwrap()));
+                        let places: usize = terms.iter().map(|t| place(t, name)).sum();
+                        (held && !out && path != Path::new(root))
+                            .then(|| ((places, std::cmp::Reverse(mtime)), path.clone()))
+                    })
+                    .collect();
+                expected.sort();
+                for limit in [1, 3, 1000] {
+                    let query = Query {
+                        name: Some(term(terms[0])),
+                        also: terms[1..].iter().map(|t| term(t)).collect(),
+                        leave_out: [".*", "node_modules"]
+                            .map(|glob| NameQuery {
+                                pattern: Pattern::Glob(glob.to_owned()),
+                                case_sensitive: false,
+                            })
+                            .to_vec(),
+                        best: true,
+                        limit: Some(limit),
+                        ..Query::default()
+                    };
+                    let folder = index.folder_at(Path::new(root)).unwrap();
+                    let hits = index.query(folder, &query).unwrap();
+                    // Two folders made at once may have one time: their order
+                    // is the index's, so ranks are compared, not paths.
+                    let rank = |path: &Path| {
+                        expected
+                            .iter()
+                            .find(|(_, p)| p == path)
+                            .map(|(rank, _)| *rank)
+                    };
+                    let ranks: Vec<_> = hits.iter().map(|h| rank(&h.path)).collect();
+                    let best: Vec<_> = expected.iter().take(limit).map(|(r, _)| Some(*r)).collect();
+                    assert_eq!(ranks, best, "{terms:?} below {root:?}, {limit} at most");
+                    let paths: std::collections::BTreeSet<_> =
+                        hits.iter().map(|h| &h.path).collect();
+                    assert_eq!(paths.len(), hits.len(), "none twice");
+                }
+            }
+        }
+    }
+}
+
 fn answered(index: &Index, root: &Path, query: &Query) -> Vec<PathBuf> {
     let folder = index
         .folder_at(root)

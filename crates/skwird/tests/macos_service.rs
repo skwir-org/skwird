@@ -19,7 +19,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use skwird_client::{Client, Find};
-use skwird_protocol::{Links, Match, NameTerm, Proof, Query, Why, WirePath};
+use skwird_protocol::{Links, Match, NameTerm, Order, Proof, Query, Why, WirePath};
 
 fn program() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_skwird"))
@@ -109,6 +109,9 @@ fn named(root: &Path, text: &str) -> Query {
         mtime: None,
         limit: None,
         links: Links::Own,
+        also: Vec::new(),
+        leave_out: Vec::new(),
+        order: Order::Index,
     }
 }
 

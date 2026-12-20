@@ -528,6 +528,33 @@ fn a_mask_passes_over_names_that_cannot_match() {
     assert!(!m.could(mask("caf.txt")), "no accent at all");
 }
 
+/// Where a term is in a name, the best of its places; ASCII names are
+/// read another way than others, and place alike.
+#[test]
+fn a_term_is_placed_where_it_is_best() {
+    let place = |term: &str, name: &str| matcher(term, false).place(name.as_bytes());
+    for (name, expected) in [
+        ("report", WHOLE),
+        ("Report.tar.gz", WHOLE),
+        ("reporting.txt", START),
+        ("my-report.txt", WORD),
+        ("xreport report", WORD),
+        ("preporter", INSIDE),
+    ] {
+        assert_eq!(place("report", name), expected, "{name}");
+        let accented = format!("{name} \u{e9}");
+        let there = if expected == WHOLE {
+            place("report", &accented).min(START)
+        } else {
+            expected
+        };
+        assert_eq!(place("report", &accented), there, "{accented}");
+    }
+    assert_eq!(place(COMPOSED, DECOMPOSED), WHOLE);
+    assert_eq!(place("", "report"), INSIDE, "no term, no place");
+    assert_eq!(matcher("rep*", false).place(b"report"), INSIDE);
+}
+
 /// The whole name, as it is: a name in the other form is another name.
 #[test]
 fn exact_names_match_whole() {
