@@ -874,3 +874,143 @@ fn a_file_written_to_is_patched_saved_and_read_back() {
     assert_eq!((done.patched, done.spliced, done.cut), (0, 1, 0));
     assert_eq!(ours(k.index()), of_walk(s.path()));
 }
+
+/// How many files of names the index's folder holds.
+fn names_files(s: &Scratch) -> usize {
+    std::fs::read_dir(s.join("index"))
+        .unwrap()
+        .filter(|f| {
+            let name = f.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("names-")
+        })
+        .count()
+}
+
+/// The files `work/f<n>`, removed, then made again: each is given a name
+/// again, though the index has it already.
+fn made_again(s: &Scratch, k: &mut Keeper, count: usize) {
+    s.remove("work");
+    k.refresh(&Cancel::default()).unwrap();
+    for n in 0..count {
+        s.file(format!("work/f{n}"));
+    }
+    k.refresh(&Cancel::default()).unwrap();
+}
+
+/// A save that writes names leaves few files of them, however many saves
+/// wrote one: each is merged with those it is no larger than.
+#[test]
+fn the_names_files_stay_few() {
+    let s = Scratch::new("keeper-names-few");
+    s.file("a/one");
+    let (mut k, _) = keeper(&s);
+    for n in 0..60 {
+        s.file(format!("a/new {n}"));
+        k.refresh(&Cancel::default()).unwrap();
+        k.save().unwrap();
+        // The first, then each holding more names than all after it.
+        let most = k.index().names().len().ilog2() as usize + 2;
+        let files = names_files(&s);
+        assert!(files <= most, "{files} files after {n} saves");
+        assert_eq!(files, k.index().names().segments().len());
+    }
+    store::check(k.index()).unwrap();
+    assert_eq!(ours(k.index()), of_walk(s.path()));
+    drop(k);
+    let (k, opened) = keeper(&s);
+    assert!(matches!(opened, Opened::Loaded { .. }), "{opened:?}");
+    assert_eq!(ours(k.index()), of_walk(s.path()));
+}
+
+/// Names no entry holds, and names given again, are let go of by a save
+/// once they outweigh the others; the index answers as before, and so
+/// does a snapshot taken before, its files gone.
+#[test]
+fn names_let_go_of_do_not_pile_up() {
+    let s = Scratch::new("keeper-names-dead");
+    for n in 0..200 {
+        s.file(format!("kept/{}/k{n}", n % 7));
+    }
+    s.file("work/f0");
+    let (mut k, _) = keeper(&s);
+    let mut fell = 0;
+    for _ in 0..14 {
+        made_again(&s, &mut k, 300);
+        let (before, snapshot) = (k.index().names().len(), k.snapshot());
+        k.save().unwrap();
+        let after = k.index().names().len();
+        fell += usize::from(after < before);
+        // The names entries hold, then fewer than 1,024 given since.
+        assert!(after < 520 + 1024, "{after} names");
+        store::check(k.index()).unwrap();
+        assert_eq!(ours(k.index()), of_walk(s.path()));
+        assert_eq!(ours(&snapshot), ours(k.index()));
+    }
+    assert!(fell >= 2, "numbered again {fell} times");
+    drop(k);
+    let (k, opened) = keeper(&s);
+    assert!(matches!(opened, Opened::Loaded { .. }), "{opened:?}");
+    assert_eq!(ours(k.index()), of_walk(s.path()));
+}
+
+/// A save that cannot number the names again (a chunk of it cannot be
+/// written) saves the index as it was, leaves no file of its try, and
+/// tries again only once there are more names.
+#[test]
+fn names_that_cannot_be_numbered_again_are_saved_as_they_are() {
+    let s = Scratch::new("keeper-names-fail");
+    for n in 0..4000 {
+        s.file(format!("kept/{}/k{}", n % 100, n / 100));
+    }
+    s.file("work/f0");
+    let (mut k, _) = keeper(&s);
+    let dir = s.join("index");
+    let chunks = || -> Vec<u32> {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|f| {
+                let name = f.unwrap().file_name().into_string().unwrap();
+                name.strip_prefix("chunk-")?.parse().ok()
+            })
+            .collect()
+    };
+    assert!(chunks().len() > 60, "{} chunks", chunks().len());
+    for _ in 0..3 {
+        made_again(&s, &mut k, 300);
+        k.save().unwrap();
+    }
+    made_again(&s, &mut k, 300);
+    // A folder where a chunk's file is written first: the numbers a whole
+    // index of chunks reaches, not those of the few just changed.
+    let last = chunks().into_iter().max().unwrap();
+    let walls: Vec<PathBuf> = (last + 50..last + 400)
+        .map(|id| dir.join(format!("chunk-{id:010}.tmp")))
+        .collect();
+    for wall in &walls {
+        std::fs::create_dir(wall).unwrap();
+    }
+    let before = k.index().names().len();
+    k.save().unwrap();
+    assert_eq!(k.index().names().len(), before, "not numbered again");
+    assert_eq!(chunks().len(), k.index().tree().chunk_ids().len());
+    assert_eq!(names_files(&s), k.index().names().segments().len());
+    store::check(k.index()).unwrap();
+    assert_eq!(ours(k.index()), of_walk(s.path()));
+    let (loaded, _) = store::load(&dir, limits()).unwrap();
+    assert_eq!(ours(&loaded), ours(k.index()), "what is on disk");
+    for wall in &walls {
+        std::fs::remove_dir(wall).unwrap();
+    }
+    // Put off, then done.
+    s.file("kept/one more");
+    k.refresh(&Cancel::default()).unwrap();
+    k.save().unwrap();
+    assert!(k.index().names().len() > before, "tried again at once");
+    for _ in 0..2 {
+        made_again(&s, &mut k, 300);
+        k.save().unwrap();
+    }
+    assert!(k.index().names().len() < before, "numbered again");
+    store::check(k.index()).unwrap();
+    assert_eq!(ours(k.index()), of_walk(s.path()));
+}

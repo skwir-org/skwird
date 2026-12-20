@@ -4,6 +4,15 @@ skwird's releases. Each section is its release's notes on GitHub
 (`tools/release/release.sh`): the first is the release being made, dated
 the day it is released.
 
+## Next
+
+- **The index no longer grows and slows day after day.** Each save added
+  a file of names and none was ever let go of: after 25 days, a home's
+  index took 1 GiB for 320 MiB, and a search took several times as long.
+  A save now merges those files, and lets go of the names no file has
+  any more. An index grown so is put right at its first save, which
+  takes a few seconds on a large home.
+
 ## 0.3.0 (2026-11-26)
 
 - **`skwird stop`:** the user's engine stops as when idle, what it heard

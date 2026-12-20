@@ -1474,11 +1474,50 @@ save, which may be later. An epoch ends where the journal cannot go on
 whole: a rebuild, a log that could not be written (the next save
 starts another), a log grown past 16 MB at a save, and a purge.
 
+**The names are kept few** (2026-12-20, from the user's home). Reading a
+folder again gives a number to each name new to that folder, whether
+another folder, or the same one before, had given it one; and no name
+is let go of when its last entry goes. Each save wrote the names given
+since as a file more. After 25 days the home's index had 18,769 names'
+files and 16.8 million names, for 3.2 million that entries hold; each
+file is a mapping, of which Linux gives a process 65,530 by default.
+So a save tidies the names first:
+- **it merges.** The files after the first are kept each larger, in
+  names, than all that follow it together: the new names are written as
+  one file with those they outgrow, each name keeping its number. There
+  are then at most as many files as the names given since halve, and a
+  name is written again at most as many times;
+- **it numbers them again,** once those given since the first file are
+  1,024 at least, more than half the first's and more than a quarter of
+  the entries: the names entries hold are written once each to a new
+  first file, and every chunk with their new numbers, its other columns
+  as they are. The quarter pays for the chunks. An index so holds at
+  most half as many names more than its own, or a quarter of its entries
+  more, whichever is larger, and those of its last save;
+- **nothing a saved manifest names is written over,** as in any save: a
+  kill before the manifest is switched leaves the last index whole.
+  Where tidying fails (a disk with no room for a second index), what it
+  wrote is removed, the index is saved as it was, and tidying waits
+  until there are an eighth more names.
+
+Telling a new name from the saved ones as it is given would let no
+double in, but needs a table of every name in memory, or a search of
+the files for each; and the names let go of would pile up all the same.
+
+On a copy of that index (7.5 million entries, 506 chunks), the first
+save took 3.7 s, 2.7 s of it processor time, and left one file of names:
+1,033 MiB became 320, a search no name matches 15.5 ms for 274, and one
+for a common word 60 ms for 419, in the program alone. The writer does
+nothing else meanwhile, and its next save waits for its share of this
+one, the log holding what changes. The saves after took 2 ms, and a
+load 0.6 s for 4.2.
+
 **A purge leaves nothing on disk.** A folder made private, or registered
 by a client, is let go of in the index at once; its names that no other
 entry holds are written empty (each keeps its number, so no chunk
-changes); the log that held them ends its epoch and is removed; and the
-index is saved, so the chunks that held them are removed too.
+changes), or let go of where the save numbers the names again; the log
+that held them ends its epoch and is removed; and the index is saved, so
+the chunks that held them are removed too.
 
 The index is a cache: a damaged file, or one of another version or
 layout, is rebuilt. Its header records every array's width, so two

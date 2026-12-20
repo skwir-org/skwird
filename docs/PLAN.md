@@ -2959,6 +2959,17 @@ the draft's Windows and macOS programs tried on the runners
 formula is at 0.3.0, merged into the tap's `main` by the user, its build
 passed on the tap's `skwird-0.3.0` branch.
 
+## The names piled up (2026-12-20)
+
+Found while timing a launcher's searches: the user's engine, live for 25
+days, took four to eight times as long as one whose index was just
+built. Its index held 18,769 files of names. **Fixed:** a save merges
+them, and numbers the names again once those let go of weigh enough
+(DESIGN 8, "The names are kept few", with the figures). Held by 60 saves
+of a name each, by a folder made again at each of 14 saves, a snapshot
+taken before each, and by a tidying that fails half-way. Timed on a copy
+of that index. **Not tried:** an engine live for days with it.
+
 ## Later
 
 - Packages, beside skwir's: skwir.org's apt and dnf repositories, the

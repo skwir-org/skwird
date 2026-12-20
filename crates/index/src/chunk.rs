@@ -15,7 +15,7 @@ use std::ops::{Deref, Range};
 
 use skwird_crawl::{Attrs, FileId, Kind, Time, Why};
 
-use crate::block::{Block, Facts, FolderId, Item, State};
+use crate::block::{Block, Facts, FolderId, Item, NameId, State};
 use crate::packed::{Layout, Malformed, Packed, from_signed, pack, patch, to_signed};
 
 const MAGIC: &[u8; 4] = b"SKWC";
@@ -594,6 +594,40 @@ impl Chunk {
         }
         columns.extend(zones.iter().map(|z| Cow::Owned(pack(z))));
         Chunk::from_bytes(Bytes::Owned(assemble(&columns).into_boxed_slice())).ok()
+    }
+
+    /// The number of each name its folders and its entries hold.
+    #[allow(clippy::cast_possible_truncation)] // packed from a name's number
+    pub(crate) fn each_name(&self, mut f: impl FnMut(NameId)) {
+        let view = self.view();
+        for (c, count) in [(B_NAME, self.blocks), (I_NAME, self.items)] {
+            for id in view.values(c, 0..count) {
+                f(id as NameId);
+            }
+        }
+    }
+
+    /// The chunk's bytes with each name's number become `to` of it, all
+    /// else as it is. A name keeps its bytes, so a folder's entries keep
+    /// their order.
+    #[allow(clippy::cast_possible_truncation)] // packed from a name's number
+    pub(crate) fn renumbered(&self, to: impl Fn(NameId) -> NameId) -> Vec<u8> {
+        let view = self.view();
+        let columns: Vec<Cow<'_, [u8]>> = (0..COLUMNS)
+            .map(|c| {
+                let count = match c {
+                    B_NAME => self.blocks,
+                    I_NAME => self.items,
+                    _ => return Cow::Borrowed(self.column_bytes(c)),
+                };
+                let mut ids = view.values(c, 0..count);
+                for id in &mut ids {
+                    *id = u64::from(to(*id as NameId));
+                }
+                Cow::Owned(pack(&ids))
+            })
+            .collect();
+        assemble(&columns)
     }
 
     /// Column `c`'s bytes, as the header places them.

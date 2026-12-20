@@ -9,6 +9,7 @@
 //! empty name, the root's.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 
 use crate::block::NameId;
@@ -101,21 +102,35 @@ pub fn segment_bytes(names: &[&[u8]]) -> Vec<u8> {
 pub fn segment_of<'a>(count: usize, name: impl Fn(usize) -> &'a [u8]) -> Vec<u8> {
     let total: usize = (0..count).map(|i| name(i).len()).sum();
     let mut out = Vec::with_capacity(16 + count * 16 + total);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&VERSION.to_le_bytes());
-    out.extend_from_slice(&(count as u64).to_le_bytes());
+    write_segment(&mut out, count, &name, |i| mask(&lowered(name(i))))
+        .expect("memory takes what is written");
+    out
+}
+
+/// Write to `out` a names file of `count` names, each given by `name` and
+/// its mask by `mask`, by number: what is written again need not be held
+/// in memory, nor its masks be made again.
+pub fn write_segment<'a>(
+    out: &mut impl Write,
+    count: usize,
+    name: impl Fn(usize) -> &'a [u8],
+    mask: impl Fn(usize) -> u64,
+) -> std::io::Result<()> {
+    out.write_all(MAGIC)?;
+    out.write_all(&VERSION.to_le_bytes())?;
+    out.write_all(&(count as u64).to_le_bytes())?;
     let mut end = 0u64;
     for i in 0..count {
         end += name(i).len() as u64;
-        out.extend_from_slice(&end.to_le_bytes());
+        out.write_all(&end.to_le_bytes())?;
     }
     for i in 0..count {
-        out.extend_from_slice(&mask(&lowered(name(i))).to_le_bytes());
+        out.write_all(&mask(i).to_le_bytes())?;
     }
     for i in 0..count {
-        out.extend_from_slice(name(i));
+        out.write_all(name(i))?;
     }
-    out
+    Ok(())
 }
 
 /// A names file, read in place: a run of names numbered from where the
@@ -211,14 +226,18 @@ struct Pending {
 /// Every name of an index: its saved segments, then the names given
 /// since. Names given since are told apart from each other, not from the
 /// saved ones: a name a folder already held keeps its number when the
-/// folder is read again, so only names new to their folder are given.
-/// Cloned for a snapshot, it shares every segment.
+/// folder is read again, so only names new to their folder are given. A
+/// save keeps them few ([`crate::tidy`]). Cloned for a snapshot, it
+/// shares every segment.
 #[derive(Clone, Debug)]
 pub struct Names {
     segments: Vec<Arc<Segment>>,
     /// Each segment's first number.
     starts: Vec<NameId>,
     pending: Arc<Pending>,
+    /// How many names there are to be before they are tidied again, after
+    /// a save that could not.
+    tidy_from: usize,
 }
 
 impl Names {
@@ -228,6 +247,10 @@ impl Names {
     }
 
     pub fn from_segments(segments: Vec<Segment>) -> Names {
+        Names::of(segments.into_iter().map(Arc::new).collect())
+    }
+
+    fn of(segments: Vec<Arc<Segment>>) -> Names {
         let mut starts = Vec::with_capacity(segments.len());
         let mut at = 0;
         for s in &segments {
@@ -235,11 +258,12 @@ impl Names {
             at += s.len() as NameId;
         }
         Names {
-            segments: segments.into_iter().map(Arc::new).collect(),
+            segments,
             starts,
             pending: Arc::new(Pending {
                 builder: Builder::default(),
             }),
+            tidy_from: 0,
         }
     }
 
@@ -309,9 +333,84 @@ impl Names {
 
     /// Put `segments` in place of the saved ones and what was pending,
     /// the same names read from their files.
-    pub fn sealed(&mut self, segments: Vec<Segment>) {
-        let keep = std::mem::replace(self, Names::from_segments(segments));
-        debug_assert_eq!(self.len(), keep.len());
+    pub fn sealed(&mut self, segments: Vec<Arc<Segment>>) {
+        let names = Names {
+            tidy_from: self.tidy_from,
+            ..Names::of(segments)
+        };
+        debug_assert_eq!(self.len(), names.len());
+        *self = names;
+    }
+
+    /// The first segment to merge with all that follow it, if any: the
+    /// first, the index's own first aside, that holds no more names than
+    /// they do together. Merged so, each holds more than all that follow
+    /// it: they are no more than the times their names halve, and a name
+    /// is written again at most as many times. The index's first holds
+    /// what it was built or last numbered again with, which those given
+    /// since are weighed against ([`crate::tidy::due`]).
+    pub(crate) fn to_merge(&self) -> Option<usize> {
+        let mut after = self.pending.builder.len();
+        let mut from = None;
+        for (i, segment) in self.segments.iter().enumerate().skip(1).rev() {
+            if segment.len() <= after {
+                from = Some(i);
+            }
+            after += segment.len();
+        }
+        from
+    }
+
+    /// Segment `i`'s first number.
+    pub(crate) fn start(&self, i: usize) -> usize {
+        self.starts[i] as usize
+    }
+
+    /// Put `merged` in place of segment `from` and all that follows it,
+    /// the same names under the same numbers.
+    pub(crate) fn merged(&mut self, from: usize, merged: Segment) {
+        let mut segments = self.segments[..from].to_vec();
+        segments.push(Arc::new(merged));
+        self.sealed(segments);
+    }
+
+    /// Make each name `held` is false of empty, its number kept: the
+    /// segments that held one, and the names given since the last save,
+    /// are then in memory until they are saved.
+    pub(crate) fn blank(&mut self, held: impl Fn(NameId) -> bool) {
+        let blanked = |start: usize, count: usize| {
+            let bytes = segment_of(count, |i| {
+                let id = (start + i) as NameId;
+                if held(id) { self.get(id) } else { &[] }
+            });
+            let bytes = Bytes::Owned(bytes.into_boxed_slice());
+            Arc::new(Segment::from_bytes(bytes, start == 0, None).expect("just written"))
+        };
+        let mut segments: Vec<Arc<Segment>> = Vec::with_capacity(self.segments.len() + 1);
+        for (i, segment) in self.segments.iter().enumerate() {
+            let start = self.start(i);
+            let dead = |i: usize| !held((start + i) as NameId) && !segment.get(i).is_empty();
+            segments.push(if (0..segment.len()).any(dead) {
+                blanked(start, segment.len())
+            } else {
+                Arc::clone(segment)
+            });
+        }
+        if !self.pending.builder.is_empty() {
+            segments.push(blanked(self.saved(), self.pending.builder.len()));
+        }
+        self.sealed(segments);
+    }
+
+    /// Whether tidying them waits, a save having failed to.
+    pub(crate) fn put_off(&self) -> bool {
+        self.len() < self.tidy_from
+    }
+
+    /// Tidy them again only once there are an eighth more: a disk with no
+    /// room for it is not filled again at each save.
+    pub(crate) fn put_off_tidying(&mut self) {
+        self.tidy_from = self.len() + self.len() / 8 + 1;
     }
 
     /// The bytes every name takes, saved or not.
@@ -380,7 +479,7 @@ mod tests {
             Some(0),
         )
         .unwrap();
-        names.sealed(vec![first, second]);
+        names.sealed(vec![Arc::new(first), Arc::new(second)]);
         assert_eq!(names.len(), 3);
         assert_eq!(names.get(2), b"two");
         assert!(names.pending_bytes().is_none());
